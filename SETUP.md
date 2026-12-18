@@ -66,6 +66,24 @@ Add all four environment variables in the Vercel dashboard (Project Settings →
 
 ---
 
+## 6. Splitpal card XP sync (optional)
+
+Card XP is computed by Splitpal only; XP Wiz imports it and never computes it.
+Flight and SAF XP stay in XP Wiz.
+
+1. Apply `migrations/0001_splitpal_sync.sql` to the database (additive, safe to re-run).
+2. Set these Vercel environment variables:
+   - `CRON_SECRET` — protects the daily sync (`/api/cron/sync-splitpal`, scheduled in `vercel.json`).
+   - `XPWIZ_API_TOKEN` and `XPWIZ_API_USER_EMAIL` — let Splitpal read that user's non-card XP from
+     `GET /api/xp/non-card-entries?from=YYYY-MM-DD&to=YYYY-MM-DD` (bearer token).
+   - `SPLITPAL_TOKEN_KEY` (optional) — encrypts stored Splitpal tokens; defaults to `AUTH_SECRET`.
+     Changing it makes saved tokens unreadable, so they have to be entered again.
+3. In XP Wiz, open Settings → Splitpal card XP, enter the Splitpal URL and API token, Test, then Connect.
+
+Sync runs daily, on app load when the last sync is over 6 hours old, and from "Sync now".
+Synced entries are marked "from Splitpal". Editing one stops the sync from changing it until
+"Revert to Splitpal"; deleting one keeps it deleted. Tests: `npm test`.
+
 ## Flying Blue Tiers (2024+)
 
 | Tier     | XP Required |

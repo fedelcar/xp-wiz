@@ -8,8 +8,11 @@ import {
   timestamp,
   numeric,
   primaryKey,
+  jsonb,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import type { AdapterAccountType } from "next-auth/adapters";
+import type { SplitpalEntryDetails } from "@/lib/splitpal/types";
 
 // ── Auth.js required tables ────────────────────────────────────────────────
 
@@ -66,6 +69,10 @@ export const verificationTokens = pgTable(
 export type EntryStatus = "completed" | "scheduled" | "planned";
 export type EntryType = "flight" | "card" | "bonus";
 export type CabinClass = "economy" | "comfort" | "business" | "first";
+export type EntrySource = "manual" | "splitpal";
+// splitpal_card_migration: what the user chose about manual card entries
+// once Splitpal started providing card XP (null = not asked yet).
+export type CardMigrationState = "removed" | "kept" | "none";
 
 export const xpEntries = pgTable("xp_entries", {
   id: serial("id").primaryKey(),
@@ -91,7 +98,22 @@ export const xpEntries = pgTable("xp_entries", {
   entryName: text("entry_name"), // display name for non-flight entries
   isRecurring: boolean("is_recurring").default(false),
   createdAt: timestamp("created_at").defaultNow(),
-});
+  // Splitpal card XP sync. Synced rows are created, updated and removed by the
+  // sync; manual rows are never touched by it.
+  source: text("source").$type<EntrySource>().notNull().default("manual"),
+  externalId: text("external_id"), // Splitpal event id, unique per user
+  postWindowStart: date("post_window_start"),
+  postWindowEnd: date("post_window_end"), // also stored in `date`
+  atRisk: boolean("at_risk").notNull().default(false),
+  details: jsonb("details").$type<SplitpalEntryDetails>(),
+  // The user edited a synced row: the sync stops overwriting (or deleting) it.
+  locked: boolean("locked").notNull().default(false),
+  // Tombstone for a deleted synced row, so the sync doesn't recreate it.
+  hidden: boolean("hidden").notNull().default(false),
+  lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+}, (t) => [
+  uniqueIndex("xp_entries_user_external_id_idx").on(t.userId, t.externalId),
+]);
 
 export const userSettings = pgTable("user_settings", {
   userId: text("user_id")
@@ -105,6 +127,13 @@ export const userSettings = pgTable("user_settings", {
   hiddenTiers: text("hidden_tiers").default(""),
   // Private iCal URL from Google Calendar (Flighty syncs flights here)
   calendarIcsUrl: text("calendar_ics_url"),
+  // Splitpal connection for card XP
+  splitpalBaseUrl: text("splitpal_base_url"),
+  splitpalToken: text("splitpal_token"), // AES-256-GCM encrypted, never sent to the client
+  splitpalLastSyncAt: timestamp("splitpal_last_sync_at", { withTimezone: true }), // last successful sync
+  splitpalLastSyncStatus: text("splitpal_last_sync_status"), // "ok" or the last error message
+  splitpalEtag: text("splitpal_etag"),
+  splitpalCardMigration: text("splitpal_card_migration").$type<CardMigrationState>(),
 });
 
 export type XpEntry = typeof xpEntries.$inferSelect;

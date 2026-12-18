@@ -30,6 +30,15 @@ const MOCK_ENTRIES: XpEntry[] = SEED_ENTRIES.map((e) => ({
   entryName: null,
   isRecurring: false,
   createdAt: new Date(),
+  source: "manual",
+  externalId: null,
+  postWindowStart: null,
+  postWindowEnd: null,
+  atRisk: false,
+  details: null,
+  locked: false,
+  hidden: false,
+  lastSyncedAt: null,
 }));
 
 const CY = new Date().getFullYear();

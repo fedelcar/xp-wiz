@@ -29,6 +29,18 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if ("entryName" in body) set.entryName = body.entryName;
   if ("isRecurring" in body) set.isRecurring = body.isRecurring;
 
+  const where = and(eq(xpEntries.id, parseInt(id)), eq(xpEntries.userId, session.user.id));
+  const [current] = await db.select({ source: xpEntries.source }).from(xpEntries).where(where);
+  if (!current) return NextResponse.json({ error: "Not found" }, { status: 404 });
+  if (current.source === "splitpal") {
+    // A synced row the user edits keeps their version: the sync stops
+    // overwriting it until "Revert to Splitpal" (spec B6).
+    set.locked = true;
+    set.isRecurring = false;
+    delete set.entryType;
+  }
+  if (Object.keys(set).length === 0) return NextResponse.json({ error: "Nothing to update" }, { status: 400 });
+
   const [entry] = await db
     .update(xpEntries)
     .set(set)
@@ -44,13 +56,20 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (!session?.user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const { id } = await params;
-  console.log(`DELETE /api/entries/${id} userId=${session.user.id}`);
+  const where = and(eq(xpEntries.id, parseInt(id)), eq(xpEntries.userId, session.user.id));
 
-  const deleted = await db
-    .delete(xpEntries)
-    .where(and(eq(xpEntries.id, parseInt(id)), eq(xpEntries.userId, session.user.id)))
-    .returning();
+  const [current] = await db.select({ source: xpEntries.source }).from(xpEntries).where(where);
+  if (current?.source === "splitpal") {
+    // Deleting a synced row leaves a hidden tombstone, so the next sync doesn't
+    // bring it back (spec B6).
+    const hidden = await db
+      .update(xpEntries)
+      .set({ locked: true, hidden: true, xp: 0 })
+      .where(where)
+      .returning({ id: xpEntries.id });
+    return NextResponse.json({ ok: true, deleted: hidden.length });
+  }
 
-  console.log(`Deleted ${deleted.length} row(s) for id=${id}`);
+  const deleted = await db.delete(xpEntries).where(where).returning();
   return NextResponse.json({ ok: true, deleted: deleted.length });
 }

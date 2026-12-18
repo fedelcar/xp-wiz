@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { xpEntries } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 export async function GET(req: NextRequest) {
   const session = await auth();
@@ -11,7 +11,8 @@ export async function GET(req: NextRequest) {
   const entries = await db
     .select()
     .from(xpEntries)
-    .where(eq(xpEntries.userId, session.user.id))
+    // Hidden rows are tombstones of deleted Splitpal entries.
+    .where(and(eq(xpEntries.userId, session.user.id), eq(xpEntries.hidden, false)))
     .orderBy(xpEntries.date);
 
   return NextResponse.json(entries);

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import type { XpEntry, UserSettings } from "@/lib/db/schema";
+import type { XpEntry } from "@/lib/db/schema";
 import { computeXpSummary, filterEntriesByYear, type TierName } from "@/lib/xp-utils";
 import { Header } from "./Header";
 import { MetricCards } from "./MetricCards";
@@ -11,13 +11,25 @@ import { EntryForm } from "./EntryForm";
 import { SettingsPanel } from "./SettingsPanel";
 import { Plus, RefreshCw, X } from "lucide-react";
 import type { CalendarFlight } from "@/app/api/calendar-sync/route";
+import { SplitpalSettings } from "./splitpal/SplitpalSettings";
+import { SplitpalNotices } from "./splitpal/SplitpalNotices";
+import { MarkPostedModal } from "./splitpal/MarkPostedModal";
+import { CardMigrationModal } from "./splitpal/CardMigrationModal";
+import type { ClientSettings, SyncResponse } from "./splitpal/shared";
+import { manualCardMigrationCandidates, membershipWindow, membershipYearOf } from "@/lib/splitpal/plan";
+import { qualificationYearStart } from "@/lib/splitpal/format";
 
 const CURRENT_YEAR = new Date().getFullYear();
 const AVAILABLE_YEARS = [CURRENT_YEAR, CURRENT_YEAR + 1, CURRENT_YEAR + 2];
 
+function localToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export function Dashboard() {
   const [entries, setEntries] = useState<XpEntry[]>([]);
-  const [settings, setSettings] = useState<Partial<UserSettings>>({
+  const [settings, setSettings] = useState<ClientSettings>({
     cutoffMonth: 1,
     cutoffDay: 1,
     activeYear: CURRENT_YEAR,
@@ -31,12 +43,18 @@ export function Dashboard() {
   const [syncing, setSyncing] = useState(false);
   const [syncPreview, setSyncPreview] = useState<CalendarFlight[] | null>(null);
   const [importing, setImporting] = useState(false);
+  const [splitpalSyncing, setSplitpalSyncing] = useState(false);
+  const [postingEntry, setPostingEntry] = useState<XpEntry | null>(null);
+  const [showMigration, setShowMigration] = useState(false);
+  const [migrationSnoozed, setMigrationSnoozed] = useState(false);
 
   useEffect(() => {
     async function init() {
       await loadEntries();
-      await loadSettings();
+      const s = await loadSettings();
       setLoading(false);
+      // Card XP from Splitpal: sync on load when the last sync is over 6h old.
+      if (s?.splitpalConnected) await runSplitpalSync({ ifStale: true });
     }
     init();
   }, []);
@@ -46,10 +64,10 @@ export function Dashboard() {
     if (res.ok) setEntries(await res.json());
   }, []);
 
-  const loadSettings = useCallback(async () => {
-    const res = await fetch("/api/settings");
+  const loadSettings = useCallback(async (): Promise<ClientSettings | null> => {
+    const res = await fetch("/api/settings", { cache: "no-store" });
     if (res.ok) {
-      const s = await res.json();
+      const s: ClientSettings = await res.json();
       setSettings(s);
       // Clamp to available years so a stale stored value never shows an empty page
       if (s.activeYear) {
@@ -59,8 +77,53 @@ export function Dashboard() {
         setHiddenTiers(s.hiddenTiers.split(",").filter(Boolean) as TierName[]);
       }
       // calendarIcsUrl is stored in settings but accessed via the settings panel directly
+      return s;
     }
+    return null;
   }, []);
+
+  // Runs a Splitpal sync; reloads what it may have changed. `ifStale` is the
+  // on-load sync (skipped when recent, uses the ETag); otherwise a full sync.
+  async function runSplitpalSync(opts: { ifStale?: boolean } = {}): Promise<SyncResponse | null> {
+    setSplitpalSyncing(true);
+    try {
+      const res = await fetch("/api/splitpal/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(opts),
+      });
+      const r: SyncResponse = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      if (!r.skipped) {
+        await loadSettings();
+        if (r.ok && !r.notModified) await loadEntries();
+      }
+      return r;
+    } catch {
+      return { ok: false, error: "Couldn't reach XP Wiz's server" };
+    } finally {
+      setSplitpalSyncing(false);
+    }
+  }
+
+  async function handleRevert(entry: XpEntry) {
+    const res = await fetch("/api/splitpal/revert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entryId: entry.id }),
+    });
+    const r = await res.json().catch(() => ({}));
+    await Promise.all([loadEntries(), loadSettings()]);
+    if (!r.ok) alert(`Reverted, but the sync failed: ${r.error ?? "unknown error"}. Splitpal's values come back on the next successful sync.`);
+  }
+
+  async function handleMigration(action: "remove" | "keep", ids: number[] = []) {
+    await fetch("/api/splitpal/migration", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ids }),
+    });
+    await Promise.all([loadEntries(), loadSettings()]);
+  }
 
   // Expand recurring card entries across visible years, starting from the entry's own year
   const expandedEntries = entries.flatMap((entry): XpEntry[] => {
@@ -87,6 +150,31 @@ export function Dashboard() {
     settings.cutoffDay ?? 1
   );
   const carryoverXp = Math.max(0, computeXpSummary(prevYearEntries).completed - 300);
+
+  // ── Splitpal card XP ──
+  const cutoffMonth = settings.cutoffMonth ?? 1;
+  const cutoffDay = settings.cutoffDay ?? 1;
+  const today = localToday();
+  const syncedEntries = entries.filter((e) => e.source === "splitpal");
+  const currentYearStart = membershipWindow(membershipYearOf(today, cutoffMonth, cutoffDay), cutoffMonth, cutoffDay).start;
+  // Manual card entries that double-count once Splitpal provides card XP.
+  const migrationCandidates = settings.splitpalConnected && settings.splitpalLastSyncAt
+    ? manualCardMigrationCandidates(entries, today, currentYearStart)
+    : [];
+  const atRiskEntries = yearEntries.filter((e) => e.source === "splitpal" && e.atRisk && e.status !== "completed");
+  const nextYearCardXp = filterEntriesByYear(syncedEntries, activeYear + 1, cutoffMonth, cutoffDay)
+    .reduce((s, e) => s + e.xp, 0);
+  const splitpalQyStart = qualificationYearStart(syncedEntries.find((e) => e.details?.qualification_year)?.details?.qualification_year);
+  const cutoffMismatch = splitpalQyStart && (splitpalQyStart.month !== cutoffMonth || splitpalQyStart.day !== cutoffDay)
+    ? splitpalQyStart
+    : null;
+
+  // The one-time prompt (spec B4): after the first successful sync, while unanswered.
+  useEffect(() => {
+    if (!migrationSnoozed && settings.splitpalCardMigration == null && migrationCandidates.length > 0) {
+      setShowMigration(true);
+    }
+  }, [migrationSnoozed, settings.splitpalCardMigration, migrationCandidates.length]);
 
   const rawSummary = computeXpSummary(yearEntries);
   const summary = {
@@ -141,7 +229,7 @@ export function Dashboard() {
     await loadEntries();
   }
 
-  async function handleSaveSettings(month: number, day: number, newHiddenTiers: TierName[], calendarIcsUrl: string) {
+  async function handleSaveSettings(month: number, day: number, newHiddenTiers: TierName[], calendarIcsUrl: string | null) {
     await fetch("/api/settings", {
       method: "PUT",
       body: JSON.stringify({ cutoffMonth: month, cutoffDay: day, activeYear, hiddenTiers: newHiddenTiers.join(","), calendarIcsUrl }),
@@ -236,6 +324,55 @@ export function Dashboard() {
             calendarIcsUrl={settings.calendarIcsUrl ?? ""}
             onSave={handleSaveSettings}
             onClose={() => setShowSettings(false)}
+          />
+        )}
+        {showSettings && (
+          <SplitpalSettings
+            settings={settings}
+            syncing={splitpalSyncing}
+            onSyncNow={() => runSplitpalSync()}
+            onChanged={async () => { await Promise.all([loadSettings(), loadEntries()]); }}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
+
+        {/* Splitpal card XP notices */}
+        {(settings.splitpalConnected || syncedEntries.length > 0) && (
+          <SplitpalNotices
+            lastSyncAt={settings.splitpalConnected ? settings.splitpalLastSyncAt ?? null : null}
+            lastSyncStatus={settings.splitpalConnected ? settings.splitpalLastSyncStatus ?? null : null}
+            syncing={splitpalSyncing}
+            onRetry={() => runSplitpalSync()}
+            duplicates={settings.splitpalCardMigration != null ? migrationCandidates : []}
+            onReviewDuplicates={() => { setMigrationSnoozed(false); setShowMigration(true); }}
+            atRisk={atRiskEntries}
+            nextYear={{
+              year: activeYear + 1,
+              xp: nextYearCardXp,
+              onShow: AVAILABLE_YEARS.includes(activeYear + 1) ? () => handleYearChange(activeYear + 1) : null,
+            }}
+            cutoffMismatch={cutoffMismatch ? {
+              splitpal: cutoffMismatch,
+              mine: { month: cutoffMonth, day: cutoffDay },
+              onApply: () => handleSaveSettings(cutoffMismatch.month, cutoffMismatch.day, hiddenTiers, settings.calendarIcsUrl ?? null),
+            } : null}
+          />
+        )}
+
+        {postingEntry && (
+          <MarkPostedModal
+            entry={postingEntry}
+            onClose={() => setPostingEntry(null)}
+            onDone={async () => { await Promise.all([loadEntries(), loadSettings()]); }}
+          />
+        )}
+
+        {showMigration && migrationCandidates.length > 0 && (
+          <CardMigrationModal
+            candidates={migrationCandidates}
+            onRemove={(ids) => handleMigration("remove", ids)}
+            onKeep={() => handleMigration("keep")}
+            onClose={() => { setShowMigration(false); setMigrationSnoozed(true); }}
           />
         )}
 
@@ -335,6 +472,8 @@ export function Dashboard() {
           onDelete={handleDelete}
           onStatusChange={handleStatusChange}
           onFieldChange={handleFieldChange}
+          onMarkPosted={setPostingEntry}
+          onRevert={handleRevert}
         />
 
         {/* SAF summary */}

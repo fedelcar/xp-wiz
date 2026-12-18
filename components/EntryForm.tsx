@@ -90,6 +90,13 @@ export function EntryForm({ entry, defaultYear, onSave, onCancel }: EntryFormPro
         </button>
       </div>
 
+      {entry?.source === "splitpal" && (
+        <p className="text-xs text-amber-600 dark:text-amber-400 -mt-2 mb-4">
+          This card XP comes from Splitpal. Saving your changes overrides it: syncs stop updating this entry until you
+          use &ldquo;Revert to Splitpal&rdquo;.
+        </p>
+      )}
+
       <form onSubmit={handleSubmit} className="space-y-5">
         {/* Row 1: type / date / status */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">

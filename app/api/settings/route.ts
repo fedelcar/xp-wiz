@@ -3,6 +3,7 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { userSettings } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
+import { toPublicSettings } from "@/lib/splitpal/sync";
 
 export async function GET() {
   const session = await auth();
@@ -13,7 +14,11 @@ export async function GET() {
     .from(userSettings)
     .where(eq(userSettings.userId, session.user.id));
 
-  return NextResponse.json(settings ?? { cutoffMonth: 1, cutoffDay: 1, activeYear: new Date().getFullYear(), hiddenTiers: "" });
+  return NextResponse.json(
+    settings
+      ? toPublicSettings(settings)
+      : { cutoffMonth: 1, cutoffDay: 1, activeYear: new Date().getFullYear(), hiddenTiers: "", splitpalConnected: false }
+  );
 }
 
 export async function PUT(req: NextRequest) {
@@ -31,5 +36,5 @@ export async function PUT(req: NextRequest) {
     })
     .returning();
 
-  return NextResponse.json(updated);
+  return NextResponse.json(toPublicSettings(updated));
 }
