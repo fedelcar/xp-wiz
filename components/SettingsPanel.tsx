@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { X, Save } from "lucide-react";
+import { X } from "lucide-react";
 import { TIERS, type TierName } from "@/lib/xp-utils";
 
 interface SettingsPanelProps {
@@ -39,105 +39,99 @@ export function SettingsPanel({ cutoffMonth, cutoffDay, hiddenTiers, calendarIcs
   }
 
   return (
-    <div className="card p-5 border-l-4 border-l-af-blue">
-      <div className="flex items-center justify-between mb-5">
-        <h3 className="font-semibold text-[rgb(var(--text))]">Settings</h3>
-        <button onClick={onClose} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800">
-          <X className="w-4 h-4 text-[rgb(var(--muted))]" />
+    <section aria-labelledby="settings-title" className="card p-5 sm:p-6 flex flex-col gap-6">
+      <div className="flex items-start justify-between gap-3">
+        <h2 id="settings-title" className="font-black text-3xl leading-tight">Settings</h2>
+        <button type="button" onClick={onClose} className="icon-btn bg-raised" aria-label="Close settings">
+          <X className="w-5 h-5" />
         </button>
       </div>
 
-      <div className="space-y-5 max-w-sm">
-        <div>
-          <label className="label">Membership Year Cutoff</label>
-          <p className="text-xs text-[rgb(var(--muted))] mb-3">
-            Your Flying Blue status year resets on this date. Entries are grouped within a 12-month window starting on this day each year.
-          </p>
-          <div className="flex gap-3">
-            <div className="flex-1">
-              <label className="label">Month</label>
-              <select
-                className="input"
-                value={month}
-                onChange={(e) => setMonth(parseInt(e.target.value))}
+      <div className="flex flex-col gap-2">
+        <h3 className="font-semibold">Status year starts on</h3>
+        <p className="hint">
+          Your Flying Blue status year resets on this date. Entries are grouped in the 12 months from this day each year.
+        </p>
+        <div className="flex gap-3 mt-1">
+          <div className="flex-1">
+            <label htmlFor="cutoff-month" className="label">Month</label>
+            <select
+              id="cutoff-month"
+              className="input"
+              value={month}
+              onChange={(e) => setMonth(parseInt(e.target.value))}
+            >
+              {MONTHS.map((m, i) => (
+                <option key={m} value={i + 1}>{m}</option>
+              ))}
+            </select>
+          </div>
+          <div className="w-24">
+            <label htmlFor="cutoff-day" className="label">Day</label>
+            <input
+              id="cutoff-day"
+              type="number"
+              inputMode="numeric"
+              className="input"
+              value={day}
+              onChange={(e) => setDay(Math.max(1, Math.min(31, parseInt(e.target.value) || 1)))}
+              min={1}
+              max={31}
+            />
+          </div>
+        </div>
+        <p className="hint">
+          Currently: <span className="font-semibold text-ink">{day} {MONTHS[month - 1]}</span>
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-2 border-t border-line pt-5">
+        <h3 className="font-semibold">Visible tiers</h3>
+        <p className="hint">Hide tiers you don&rsquo;t care about from the status card and tier list.</p>
+        <div className="flex flex-col gap-2 mt-1">
+          {TIERS.map((tier) => {
+            const isVisible = !hidden.includes(tier.name);
+            return (
+              <label
+                key={tier.name}
+                className="flex items-center justify-between gap-3 min-h-[52px] px-4 rounded-2xl bg-raised cursor-pointer"
               >
-                {MONTHS.map((m, i) => (
-                  <option key={m} value={i + 1}>{m}</option>
-                ))}
-              </select>
-            </div>
-            <div className="w-24">
-              <label className="label">Day</label>
-              <input
-                type="number"
-                className="input"
-                value={day}
-                onChange={(e) => setDay(Math.max(1, Math.min(31, parseInt(e.target.value) || 1)))}
-                min={1}
-                max={31}
-              />
-            </div>
-          </div>
-          <p className="text-xs text-[rgb(var(--muted))] mt-2">
-            Currently set to: <span className="font-medium text-[rgb(var(--text))]">
-              {MONTHS[month - 1]} {day}
-            </span>
-          </p>
+                <span className="flex items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={isVisible}
+                    onChange={() => toggleTier(tier.name)}
+                    className="w-5 h-5 rounded accent-[rgb(var(--primary))]"
+                  />
+                  <span className={`w-3 h-3 rounded-full ${tier.bg}`} aria-hidden="true" />
+                  <span className="font-semibold">{tier.name}</span>
+                </span>
+                <span className="text-sm text-muted tabular-nums">{tier.xp} XP</span>
+              </label>
+            );
+          })}
         </div>
-
-        <div className="pt-1 border-t border-[rgb(var(--border))]">
-          <label className="label mb-3">Visible Tiers</label>
-          <p className="text-xs text-[rgb(var(--muted))] mb-3">
-            Hide tiers you don't care about from the progress bar and metrics.
-          </p>
-          <div className="space-y-2">
-            {TIERS.map((tier) => {
-              const isVisible = !hidden.includes(tier.name);
-              return (
-                <label
-                  key={tier.name}
-                  className="flex items-center justify-between px-3 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-                >
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="checkbox"
-                      checked={isVisible}
-                      onChange={() => toggleTier(tier.name)}
-                      className="w-4 h-4 rounded accent-af-blue"
-                    />
-                    <span className={`font-medium text-sm ${tier.color}`}>{tier.name}</span>
-                  </div>
-                  <span className="text-[rgb(var(--muted))] font-mono text-xs">{tier.xp} XP</span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="pt-1 border-t border-[rgb(var(--border))]">
-          <label className="label mb-1">Flighty / Google Calendar Sync</label>
-          <p className="text-xs text-[rgb(var(--muted))] mb-3">
-            Paste your Google Calendar private iCal URL (Calendar Settings → your calendar → &ldquo;Secret address in iCal format&rdquo;).
-            Flighty syncs flights there automatically.
-          </p>
-          <input
-            type="url"
-            className="input text-xs font-mono"
-            placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
-            value={icsUrl}
-            onChange={(e) => setIcsUrl(e.target.value)}
-          />
-        </div>
-
-        <button
-          onClick={handleSave}
-          disabled={saving}
-          className="btn-primary flex items-center gap-2"
-        >
-          <Save className="w-4 h-4" />
-          {saving ? "Saving…" : "Save Settings"}
-        </button>
       </div>
-    </div>
+
+      <div className="flex flex-col gap-2 border-t border-line pt-5">
+        <label htmlFor="ics-url" className="font-semibold">Flighty / Google Calendar sync</label>
+        <p className="hint">
+          Paste your Google Calendar private iCal URL (Calendar settings → your calendar → &ldquo;Secret address in iCal format&rdquo;).
+          Flighty adds your flights there automatically.
+        </p>
+        <input
+          id="ics-url"
+          type="url"
+          className="input text-sm font-mono mt-1"
+          placeholder="https://calendar.google.com/calendar/ical/…/basic.ics"
+          value={icsUrl}
+          onChange={(e) => setIcsUrl(e.target.value)}
+        />
+      </div>
+
+      <button type="button" onClick={handleSave} disabled={saving} className="btn-primary w-full sm:w-auto sm:self-start">
+        {saving ? "Saving…" : "Save settings"}
+      </button>
+    </section>
   );
 }

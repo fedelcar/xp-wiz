@@ -4,6 +4,7 @@ import { useState } from "react";
 import { format } from "date-fns";
 import { getVisibleTiers, MAX_DISPLAY_XP, type TierName } from "@/lib/xp-utils";
 import type { XpEntry } from "@/lib/db/schema";
+import { entryLabel, totalXp } from "@/lib/entry-display";
 
 interface XPProgressBarProps {
   entries: XpEntry[];
@@ -11,179 +12,141 @@ interface XPProgressBarProps {
   withScheduled: number;
   withPlanned: number;
   hiddenTiers?: TierName[];
+  /** XP carried over from last year; drawn first as part of "completed". */
+  carryoverXp?: number;
 }
 
 interface Seg {
-  id: number;
+  id: string;
   label: string;
   xp: number;
-  date: string;
+  date: string | null;
   left: number;
   width: number;
+  kind: "completed" | "scheduled" | "planned";
 }
 
-export function XPProgressBar({ entries, completed, withScheduled, withPlanned, hiddenTiers = [] }: XPProgressBarProps) {
-  const [hovered, setHovered] = useState<Seg | null>(null);
+const SEG_COLOR: Record<Seg["kind"], string> = {
+  completed: "bg-ok",
+  scheduled: "bg-sched",
+  planned: "bg-plan",
+};
+
+// Drawn on the navy status card: per-entry segments you can hover or tap,
+// tier markers, tier labels and a legend.
+export function XPProgressBar({ entries, completed, withScheduled, withPlanned, hiddenTiers = [], carryoverXp = 0 }: XPProgressBarProps) {
+  const [active, setActive] = useState<Seg | null>(null);
 
   const visibleTiers = getVisibleTiers(hiddenTiers);
   const lastTierXp = visibleTiers.length > 0 ? visibleTiers[visibleTiers.length - 1].xp : MAX_DISPLAY_XP;
-  // Extend cap by ~15% when XP exceeds the threshold so overage is visible
-  const cap = Math.max(lastTierXp, Math.ceil(withPlanned * 1.15 / 10) * 10);
+  // Extend the scale ~15% past the total so any overage is visible
+  const cap = Math.max(lastTierXp, Math.ceil((withPlanned * 1.15) / 10) * 10);
   const scheduledOnly = withScheduled - completed;
   const plannedOnly = withPlanned - withScheduled;
 
   const pct = (xp: number) => Math.min(100, (xp / cap) * 100);
   const pctRaw = (xp: number) => (xp / cap) * 100;
 
-  // Per-entry segments (cumulative, in date order)
   const byDate = (a: XpEntry, b: XpEntry) => a.date.localeCompare(b.date);
-  const hasXp = (e: XpEntry) => e.xp + (e.safXp ?? 0) > 0;
-
-  let cumXp = 0;
-  const toSegs = (list: XpEntry[]): Seg[] =>
-    list.filter(hasXp).map(e => {
-      const xp = e.xp + (e.safXp ?? 0);
-      const seg: Seg = { id: e.id, label: e.entryName ?? e.destination, xp, date: e.date, left: pctRaw(cumXp), width: pctRaw(xp) };
-      cumXp += xp;
-      return seg;
-    });
-
-  const completedSegs = toSegs([...entries.filter(e => e.status === "completed")].sort(byDate));
-  const scheduledSegs = toSegs([...entries.filter(e => e.status === "scheduled")].sort(byDate));
-  const plannedSegs = toSegs([...entries.filter(e => e.status === "planned")].sort(byDate));
-
-  function handleSegClick(e: React.MouseEvent, seg: Seg) {
-    e.stopPropagation();
-    setHovered(prev => prev?.id === seg.id ? null : seg);
+  let cum = 0;
+  const segs: Seg[] = [];
+  if (carryoverXp > 0) {
+    segs.push({ id: "carryover", label: "Rollover from last year", xp: carryoverXp, date: null, left: 0, width: pctRaw(carryoverXp), kind: "completed" });
+    cum = carryoverXp;
+  }
+  for (const kind of ["completed", "scheduled", "planned"] as const) {
+    for (const e of entries.filter((x) => x.status === kind && totalXp(x) > 0).sort(byDate)) {
+      const xp = totalXp(e);
+      segs.push({ id: `${e.id}-${e.date}`, label: entryLabel(e), xp, date: e.date, left: pctRaw(cum), width: pctRaw(xp), kind });
+      cum += xp;
+    }
   }
 
-  const tooltipLeft = hovered ? Math.min(Math.max(hovered.left + hovered.width / 2, 8), 92) : 50;
+  const tipLeft = active ? Math.min(Math.max(active.left + active.width / 2, 12), 88) : 50;
 
   return (
-    <div className="card p-5 space-y-4">
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <h2 className="text-sm font-semibold text-[rgb(var(--text))]">Status Progress</h2>
-        <div className="flex items-center gap-4 text-xs text-[rgb(var(--muted))]">
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-af-sky inline-block" />
-            Completed
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-af-sky/50 inline-block" />
-            Scheduled
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-amber-400/60 inline-block" />
-            Planned
-          </span>
-        </div>
-      </div>
-
-      {/* Bar */}
-      <div className="relative" onClick={() => setHovered(null)}>
-        {/* Tooltip */}
-        {hovered && (
+    <div className="flex flex-col gap-3">
+      <div className="relative pt-1" onPointerLeave={(e) => { if (e.pointerType === "mouse") setActive(null); }}>
+        {active && (
           <div
-            className="absolute z-10 bottom-full mb-2 bg-slate-900 text-white text-xs rounded-lg px-2.5 py-1.5 pointer-events-none whitespace-nowrap shadow-lg"
-            style={{ left: `${tooltipLeft}%`, transform: "translateX(-50%)" }}
+            role="status"
+            className="absolute z-10 bottom-full mb-2 bg-white text-[#0b1a3a] text-xs rounded-xl px-3 py-2 pointer-events-none whitespace-nowrap shadow-lg"
+            style={{ left: `${tipLeft}%`, transform: "translateX(-50%)" }}
           >
-            <div className="font-semibold">{hovered.label}</div>
-            <div className="text-slate-300">{hovered.xp} XP · {format(new Date(hovered.date + "T00:00:00"), "dd MMM yyyy")}</div>
+            <div className="font-semibold">{active.label}</div>
+            <div className="text-[#4a5878]">
+              {active.xp} XP{active.date ? ` · ${format(new Date(active.date + "T00:00:00"), "d MMM yyyy")}` : ""}
+            </div>
           </div>
         )}
 
-        {/* Track */}
-        <div className="relative h-7 bg-slate-100 dark:bg-slate-800 rounded-lg overflow-hidden">
-          {/* Planned segments */}
-          {plannedSegs.map((seg, i) => (
+        {/* Track and segments */}
+        <div className="relative h-4 rounded-full bg-white/15 overflow-hidden">
+          {segs.map((s, i) => (
             <div
-              key={seg.id}
-              className={`absolute h-full bg-amber-400/60 cursor-pointer hover:bg-amber-400/80 transition-colors ${i > 0 ? "border-l border-white/30" : ""}`}
-              style={{ left: `${seg.left}%`, width: `${Math.max(seg.width, 0.3)}%` }}
-              onMouseEnter={() => setHovered(seg)}
-              onMouseLeave={() => setHovered(null)}
-              onClick={e => handleSegClick(e, seg)}
-            />
-          ))}
-
-          {/* Scheduled segments */}
-          {scheduledSegs.map((seg, i) => (
-            <div
-              key={seg.id}
-              className={`absolute h-full bg-af-sky/50 cursor-pointer hover:bg-af-sky/70 transition-colors ${i > 0 ? "border-l border-white/30" : ""}`}
-              style={{ left: `${seg.left}%`, width: `${Math.max(seg.width, 0.3)}%` }}
-              onMouseEnter={() => setHovered(seg)}
-              onMouseLeave={() => setHovered(null)}
-              onClick={e => handleSegClick(e, seg)}
-            />
-          ))}
-
-          {/* Completed segments */}
-          {completedSegs.map((seg, i) => (
-            <div
-              key={seg.id}
-              className={`absolute h-full bg-af-sky cursor-pointer hover:brightness-110 transition-all ${i > 0 ? "border-l border-white/30" : ""}`}
-              style={{ left: `${seg.left}%`, width: `${Math.max(seg.width, 0.3)}%` }}
-              onMouseEnter={() => setHovered(seg)}
-              onMouseLeave={() => setHovered(null)}
-              onClick={e => handleSegClick(e, seg)}
+              key={s.id}
+              className={`absolute inset-y-0 ${SEG_COLOR[s.kind]} transition-[filter] ${active?.id === s.id ? "brightness-125" : ""} ${i > 0 ? "border-l-2 border-hero" : ""}`}
+              style={{ left: `${s.left}%`, width: `${Math.max(s.width, 0.4)}%` }}
             />
           ))}
         </div>
 
-        {/* Tier markers overlaid on track */}
-        {visibleTiers.map((tier) => {
-          const pos = pct(tier.xp);
-          return (
-            <div
-              key={tier.name}
-              className="absolute top-0 h-7 pointer-events-none"
-              style={{ left: `${pos}%` }}
-            >
-              <div className="w-0.5 h-full bg-white/50 dark:bg-white/25" />
-            </div>
-          );
-        })}
+        {/* Tier markers */}
+        {visibleTiers.map((tier) => (
+          <div
+            key={tier.name}
+            aria-hidden="true"
+            className="absolute top-0 h-6 w-0.5 -ml-px rounded-full bg-white pointer-events-none"
+            style={{ left: `${pct(tier.xp)}%` }}
+          />
+        ))}
+
+        {/* Larger invisible hit areas so segments are easy to tap */}
+        <div className="absolute inset-x-0 -top-2 h-10">
+          {segs.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-label={`${s.label}: ${s.xp} XP`}
+              className="absolute inset-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded"
+              style={{ left: `${s.left}%`, width: `${Math.max(s.width, 1.5)}%` }}
+              // Mouse: hover shows the details. Touch: tap toggles them (taps also
+              // fire emulated hover/focus events, which must not pre-open it).
+              onPointerEnter={(e) => { if (e.pointerType === "mouse") setActive(s); }}
+              onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) setActive(s); }}
+              onBlur={() => setActive(null)}
+              onClick={() => setActive((prev) => (prev?.id === s.id ? null : s))}
+            />
+          ))}
+        </div>
       </div>
 
       {/* Tier labels */}
-      <div className="relative h-8">
-        {visibleTiers.map((tier) => {
-          const pos = pct(tier.xp);
-          const reached = withPlanned >= tier.xp;
-          return (
-            <div
-              key={tier.name}
-              className="absolute flex flex-col items-center text-center -translate-x-1/2"
-              style={{ left: `${pos}%` }}
-            >
-              <span className={`text-xs font-semibold ${reached ? tier.color : "text-[rgb(var(--muted))]"}`}>
-                {tier.name}
-              </span>
-              <span className="text-[10px] text-[rgb(var(--muted))]">{tier.xp}</span>
-            </div>
-          );
-        })}
-      </div>
+      {visibleTiers.length > 0 && (
+        <div className="relative h-8 text-xs" aria-hidden="true">
+          {visibleTiers.map((tier) => {
+            const pos = pct(tier.xp);
+            const reached = completed >= tier.xp;
+            const align = pos > 90 ? "right-0 items-end text-right" : pos < 10 ? "items-start" : "-translate-x-1/2 items-center text-center";
+            return (
+              <div
+                key={tier.name}
+                className={`absolute top-0 flex flex-col leading-tight ${align}`}
+                style={pos > 90 ? undefined : { left: `${pos}%` }}
+              >
+                <span className={reached ? "font-semibold text-white" : "text-hero-muted"}>{tier.name}</span>
+                <span className="text-hero-muted">{tier.xp}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
-      {/* Summary row */}
-      <div className="flex items-center gap-6 text-xs pt-1 border-t border-[rgb(var(--border))]">
-        <div>
-          <span className="text-[rgb(var(--muted))]">Completed: </span>
-          <span className="font-semibold text-af-sky">{completed} XP</span>
-        </div>
-        <div>
-          <span className="text-[rgb(var(--muted))]">+ Scheduled: </span>
-          <span className="font-semibold text-af-sky/70">{scheduledOnly} XP</span>
-        </div>
-        <div>
-          <span className="text-[rgb(var(--muted))]">+ Planned: </span>
-          <span className="font-semibold text-amber-500">{plannedOnly} XP</span>
-        </div>
-        <div className="ml-auto">
-          <span className="text-[rgb(var(--muted))]">Total: </span>
-          <span className="font-bold text-[rgb(var(--text))]">{withPlanned} XP</span>
-        </div>
+      {/* Legend */}
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-white">
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-ok" />Completed {completed}</span>
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-sched" />Scheduled +{scheduledOnly}</span>
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-plan" />Planned +{plannedOnly}</span>
       </div>
     </div>
   );

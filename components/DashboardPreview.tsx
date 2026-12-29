@@ -1,29 +1,25 @@
 "use client";
 
-import { useState } from "react";
-import { MetricCards } from "./MetricCards";
-import { XPProgressBar } from "./XPProgressBar";
-import { EntriesTable } from "./EntriesTable";
-import { EntryForm } from "./EntryForm";
-import { SettingsPanel } from "./SettingsPanel";
-import { SEED_ENTRIES, computeXpSummary, filterEntriesByYear } from "@/lib/xp-utils";
+// Dev-only preview (/preview): renders the real Dashboard against an in-memory
+// fake API, so every screen can be checked without signing in or a database.
 import type { XpEntry } from "@/lib/db/schema";
-import { Moon, Sun, Plane, Settings, Plus } from "lucide-react";
-import { useTheme } from "./ThemeProvider";
+import { Dashboard } from "./Dashboard";
 
-const MOCK_ENTRIES: XpEntry[] = SEED_ENTRIES.map((e) => ({
-  ...e,
-  id: e.id,
+const CY = new Date().getFullYear();
+const iso = (y: number, md: string) => `${y}-${md}`;
+
+const BASE: XpEntry = {
+  id: 0,
   userId: "preview",
-  date: e.date,
+  date: iso(CY, "01-01"),
   origin: null,
-  destination: e.destination,
-  isReturn: e.isReturn,
-  status: e.status as XpEntry["status"],
-  entryType: e.entryType as XpEntry["entryType"],
+  destination: "",
+  isReturn: false,
+  status: "planned",
+  entryType: "flight",
   cabinClass: null,
   returnCabinClass: null,
-  xp: e.xp,
+  xp: 0,
   hasSaf: false,
   safXp: 0,
   safCostEur: null,
@@ -39,132 +35,82 @@ const MOCK_ENTRIES: XpEntry[] = SEED_ENTRIES.map((e) => ({
   locked: false,
   hidden: false,
   lastSyncedAt: null,
-}));
+};
 
-const CY = new Date().getFullYear();
-const YEARS = [CY, CY + 1, CY + 2];
+// Status year CY+1 runs 31 Oct CY → 30 Oct CY+1. Totals: 160 / 230 / 332.
+const SAMPLE: XpEntry[] = [
+  { ...BASE, id: 1, date: iso(CY, "11-08"), origin: "CDG", destination: "JFK", isReturn: true, status: "completed", cabinClass: "business", xp: 60, hasSaf: true, safXp: 20, safCostEur: "84.00" },
+  { ...BASE, id: 2, date: iso(CY, "12-01"), destination: "Amex AF card", entryName: "Amex AF card", status: "completed", entryType: "card", xp: 40, source: "splitpal", externalId: "e1", details: { card_label: "Amex Air France", qualification_year: `${CY}-10-31/${CY + 1}-10-30` } as XpEntry["details"], lastSyncedAt: new Date() },
+  { ...BASE, id: 3, date: iso(CY, "12-12"), origin: "CDG", destination: "LIS", isReturn: true, status: "completed", cabinClass: "economy", xp: 10 },
+  { ...BASE, id: 4, date: iso(CY, "12-19"), origin: "CDG", destination: "DUB", isReturn: true, status: "completed", cabinClass: "business", xp: 30 },
+  { ...BASE, id: 5, date: iso(CY + 1, "02-06"), origin: "CDG", destination: "MIA", isReturn: true, status: "scheduled", cabinClass: "comfort", xp: 40 },
+  { ...BASE, id: 6, date: iso(CY + 1, "03-01"), destination: "Amex AF bonus", entryName: "Amex AF bonus", status: "scheduled", entryType: "card", xp: 30, source: "splitpal", externalId: "e2", atRisk: true, postWindowStart: iso(CY + 1, "02-15"), postWindowEnd: iso(CY + 1, "03-01"), details: { card_label: "Amex Air France", risk_reason: "The bonus hasn't posted yet; it should post by 1 Mar.", qualification_year: `${CY}-10-31/${CY + 1}-10-30` } as XpEntry["details"], lastSyncedAt: new Date() },
+  { ...BASE, id: 7, date: iso(CY + 1, "06-12"), destination: "HND", isReturn: true, status: "planned", cabinClass: "business", xp: 72 },
+  { ...BASE, id: 8, date: iso(CY + 1, "09-04"), origin: "CDG", destination: "ATH", isReturn: true, status: "planned", cabinClass: "business", xp: 30 },
+];
+
+function installFakeApi() {
+  if (typeof window === "undefined") return;
+  const w = window as unknown as { __xpFakeApi?: boolean };
+  if (w.__xpFakeApi) return;
+  w.__xpFakeApi = true;
+
+  const realFetch = window.fetch.bind(window);
+  let entries = [...SAMPLE];
+  let settings: Record<string, unknown> = {
+    cutoffMonth: 10,
+    cutoffDay: 31,
+    activeYear: CY + 1,
+    hiddenTiers: "",
+    calendarIcsUrl: "https://calendar.example.com/basic.ics",
+    splitpalConnected: true,
+    splitpalBaseUrl: "https://splitpal.example.com",
+    splitpalLastSyncAt: new Date().toISOString(),
+    splitpalLastSyncStatus: "ok",
+    splitpalCardMigration: "kept",
+  };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const path = new URL(url, window.location.origin).pathname;
+    const method = (init?.method ?? "GET").toUpperCase();
+    const body = init?.body && typeof init.body === "string" ? JSON.parse(init.body) : {};
+
+    if (path === "/api/entries") {
+      if (method === "POST") {
+        const e = { ...BASE, ...body, id: Date.now() } as XpEntry;
+        entries = [...entries, e];
+        return json(e);
+      }
+      return json(entries);
+    }
+    const m = path.match(/^\/api\/entries\/(\d+)$/);
+    if (m) {
+      const id = Number(m[1]);
+      if (method === "DELETE") entries = entries.filter((e) => e.id !== id);
+      if (method === "PATCH") entries = entries.map((e) => (e.id === id ? { ...e, ...body, locked: e.source === "splitpal" ? true : e.locked } : e));
+      return json({ ok: true });
+    }
+    if (path === "/api/settings") {
+      if (method === "PUT") settings = { ...settings, ...body };
+      return json(settings);
+    }
+    if (path === "/api/calendar-sync") {
+      return json([
+        { date: iso(CY + 1, "04-10"), origin: "CDG", destination: "BCN", airline: "AF", flightNum: "1148", suggestedXp: 5, exists: false },
+        { date: iso(CY + 1, "05-02"), origin: "AMS", destination: "CDG", airline: "KL", flightNum: "1229", suggestedXp: null, exists: false },
+        { date: iso(CY + 1, "06-12"), origin: "CDG", destination: "HND", airline: "AF", flightNum: "274", suggestedXp: 12, exists: true },
+      ]);
+    }
+    if (path.startsWith("/api/splitpal/")) return json({ ok: true, skipped: true });
+    return realFetch(input, init);
+  };
+}
 
 export function DashboardPreview() {
-  const { theme, toggle } = useTheme();
-  const [entries, setEntries] = useState<XpEntry[]>(MOCK_ENTRIES);
-  const [activeYear, setActiveYear] = useState(CY);
-  const [showForm, setShowForm] = useState(false);
-  const [editEntry, setEditEntry] = useState<XpEntry | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
-
-  const yearEntries = filterEntriesByYear(entries, activeYear, 1, 1);
-  const summary = computeXpSummary(yearEntries);
-
-  async function handleSave(data: Partial<XpEntry>) {
-    if (editEntry) {
-      setEntries((prev) => prev.map((e) => (e.id === editEntry.id ? { ...e, ...data } : e)));
-    } else {
-      setEntries((prev) => [...prev, { ...MOCK_ENTRIES[0], ...data, id: Date.now() }]);
-    }
-    setShowForm(false);
-    setEditEntry(null);
-  }
-
-  async function handleDelete(id: number) {
-    setEntries((prev) => prev.filter((e) => e.id !== id));
-  }
-
-  return (
-    <div className="min-h-screen">
-      {/* Header */}
-      <header className="sticky top-0 z-40 border-b bg-af-navy dark:bg-[#010d1f] border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 bg-af-blue rounded-lg flex items-center justify-center">
-              <Plane className="w-4 h-4 text-white" strokeWidth={1.5} />
-            </div>
-            <span className="font-bold text-white text-lg tracking-tight">XP Wiz</span>
-            <span className="hidden sm:block text-af-blue-light text-xs font-medium">Flying Blue</span>
-          </div>
-
-          <div className="flex items-center gap-1 bg-white/10 rounded-lg p-1">
-            {YEARS.map((y) => (
-              <button
-                key={y}
-                onClick={() => setActiveYear(y)}
-                className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${
-                  activeYear === y ? "bg-af-red text-white" : "text-slate-300 hover:text-white hover:bg-white/10"
-                }`}
-              >
-                {y}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button onClick={toggle} className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors">
-              {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-            <button onClick={() => setShowSettings((s) => !s)} className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors">
-              <Settings className="w-4 h-4" />
-            </button>
-            <div className="w-8 h-8 bg-af-blue rounded-full flex items-center justify-center text-white text-xs font-bold">P</div>
-          </div>
-        </div>
-      </header>
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {showSettings && (
-          <SettingsPanel
-            cutoffMonth={1}
-            cutoffDay={1}
-            hiddenTiers={[]}
-            onSave={async () => {}}
-            onClose={() => setShowSettings(false)}
-          />
-        )}
-
-        {showForm && (
-          <EntryForm
-            entry={editEntry}
-            onSave={handleSave}
-            onCancel={() => { setShowForm(false); setEditEntry(null); }}
-          />
-        )}
-
-        <MetricCards
-          entries={yearEntries}
-          completed={summary.completed}
-          withScheduled={summary.withScheduled}
-          withPlanned={summary.withPlanned}
-        />
-
-        <XPProgressBar
-          entries={yearEntries}
-          completed={summary.completed}
-          withScheduled={summary.withScheduled}
-          withPlanned={summary.withPlanned}
-        />
-
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-[rgb(var(--text))]">{activeYear} Entries</h2>
-            <p className="text-xs text-[rgb(var(--muted))] mt-0.5">{yearEntries.length} entries</p>
-          </div>
-          {!showForm && (
-            <button
-              onClick={() => { setShowForm(true); setEditEntry(null); setShowSettings(false); }}
-              className="btn-primary flex items-center gap-2"
-            >
-              <Plus className="w-4 h-4" />
-              Add Entry
-            </button>
-          )}
-        </div>
-
-        <EntriesTable
-          entries={yearEntries}
-          onEdit={(e) => { setEditEntry(e); setShowForm(true); setShowSettings(false); }}
-          onDelete={handleDelete}
-          onStatusChange={async () => {}}
-          onFieldChange={async () => {}}
-        />
-      </main>
-    </div>
-  );
+  // Installed during render, before Dashboard's effects make their first requests.
+  installFakeApi();
+  return <Dashboard preview />;
 }

@@ -2,14 +2,14 @@
 
 import { useEffect, useState, useCallback } from "react";
 import type { XpEntry } from "@/lib/db/schema";
-import { computeXpSummary, filterEntriesByYear, type TierName } from "@/lib/xp-utils";
+import { computeXpSummary, filterEntriesByYear, getYearWindow, type TierName } from "@/lib/xp-utils";
 import { Header } from "./Header";
-import { MetricCards } from "./MetricCards";
-import { XPProgressBar } from "./XPProgressBar";
+import { StatCards, NextTierCard, TierList } from "./MetricCards";
+import { StatusHero } from "./StatusHero";
 import { EntriesTable } from "./EntriesTable";
 import { EntryForm } from "./EntryForm";
 import { SettingsPanel } from "./SettingsPanel";
-import { Plus, RefreshCw, X } from "lucide-react";
+import { Plus, RefreshCw, X, Leaf } from "lucide-react";
 import type { CalendarFlight } from "@/app/api/calendar-sync/route";
 import { SplitpalSettings } from "./splitpal/SplitpalSettings";
 import { SplitpalNotices } from "./splitpal/SplitpalNotices";
@@ -27,7 +27,7 @@ function localToday(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export function Dashboard() {
+export function Dashboard({ preview = false }: { preview?: boolean } = {}) {
   const [entries, setEntries] = useState<XpEntry[]>([]);
   const [settings, setSettings] = useState<ClientSettings>({
     cutoffMonth: 1,
@@ -294,69 +294,51 @@ export function Dashboard() {
     setEditEntry(entry);
     setShowForm(true);
     setShowSettings(false);
-    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <div className="text-[rgb(var(--muted))] text-sm animate-pulse">Loading your XP data…</div>
+        <div className="text-muted animate-pulse">Loading your XP data…</div>
       </div>
     );
   }
 
+  const yearWindow = getYearWindow(activeYear, cutoffMonth, cutoffDay);
+  const closeForm = () => { setShowForm(false); setEditEntry(null); };
+  const openAddForm = () => { setEditEntry(null); setShowForm(true); setShowSettings(false); };
+
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen pb-16">
       <Header
         activeYear={activeYear}
         availableYears={AVAILABLE_YEARS}
         onYearChange={handleYearChange}
         onOpenSettings={() => { setShowSettings((s) => !s); setShowForm(false); setEditEntry(null); }}
+        settingsOpen={showSettings}
+        showSignOut={!preview}
       />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {/* Settings panel */}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-6 flex flex-col gap-6">
+        {/* Settings: opened from the sliders button in the header */}
         {showSettings && (
-          <SettingsPanel
-            cutoffMonth={settings.cutoffMonth ?? 1}
-            cutoffDay={settings.cutoffDay ?? 1}
-            hiddenTiers={hiddenTiers}
-            calendarIcsUrl={settings.calendarIcsUrl ?? ""}
-            onSave={handleSaveSettings}
-            onClose={() => setShowSettings(false)}
-          />
-        )}
-        {showSettings && (
-          <SplitpalSettings
-            settings={settings}
-            syncing={splitpalSyncing}
-            onSyncNow={() => runSplitpalSync()}
-            onChanged={async () => { await Promise.all([loadSettings(), loadEntries()]); }}
-            onClose={() => setShowSettings(false)}
-          />
-        )}
-
-        {/* Splitpal card XP notices */}
-        {(settings.splitpalConnected || syncedEntries.length > 0) && (
-          <SplitpalNotices
-            lastSyncAt={settings.splitpalConnected ? settings.splitpalLastSyncAt ?? null : null}
-            lastSyncStatus={settings.splitpalConnected ? settings.splitpalLastSyncStatus ?? null : null}
-            syncing={splitpalSyncing}
-            onRetry={() => runSplitpalSync()}
-            duplicates={settings.splitpalCardMigration != null ? migrationCandidates : []}
-            onReviewDuplicates={() => { setMigrationSnoozed(false); setShowMigration(true); }}
-            atRisk={atRiskEntries}
-            nextYear={{
-              year: activeYear + 1,
-              xp: nextYearCardXp,
-              onShow: AVAILABLE_YEARS.includes(activeYear + 1) ? () => handleYearChange(activeYear + 1) : null,
-            }}
-            cutoffMismatch={cutoffMismatch ? {
-              splitpal: cutoffMismatch,
-              mine: { month: cutoffMonth, day: cutoffDay },
-              onApply: () => handleSaveSettings(cutoffMismatch.month, cutoffMismatch.day, hiddenTiers, settings.calendarIcsUrl ?? null),
-            } : null}
-          />
+          <div className="grid gap-4 lg:grid-cols-2 items-start">
+            <SettingsPanel
+              cutoffMonth={settings.cutoffMonth ?? 1}
+              cutoffDay={settings.cutoffDay ?? 1}
+              hiddenTiers={hiddenTiers}
+              calendarIcsUrl={settings.calendarIcsUrl ?? ""}
+              onSave={handleSaveSettings}
+              onClose={() => setShowSettings(false)}
+            />
+            <SplitpalSettings
+              settings={settings}
+              syncing={splitpalSyncing}
+              onSyncNow={() => runSplitpalSync()}
+              onChanged={async () => { await Promise.all([loadSettings(), loadEntries()]); }}
+              onClose={() => setShowSettings(false)}
+            />
+          </div>
         )}
 
         {postingEntry && (
@@ -376,73 +358,31 @@ export function Dashboard() {
           />
         )}
 
-        {/* Add form modal (new entries) */}
-        {showForm && !editEntry && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => { setShowForm(false); }}>
-            <div onClick={e => e.stopPropagation()} className="w-full max-w-lg">
-              <EntryForm
-                entry={null}
-                defaultYear={activeYear}
-                onSave={handleSaveEntry}
-                onCancel={() => { setShowForm(false); }}
-              />
+        {/* Add / edit entry: full screen on phones, a dialog on bigger screens */}
+        {showForm && (
+          <div className="sheet-backdrop" onClick={closeForm}>
+            <div className="sheet-wrap">
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={editEntry ? "Edit entry" : "Add entry"}
+                onClick={(e) => e.stopPropagation()}
+                className="sheet sm:max-w-lg min-h-[100dvh] sm:min-h-0 rounded-none sm:rounded-3xl"
+              >
+                <EntryForm
+                  entry={editEntry}
+                  defaultYear={activeYear}
+                  cutoffMonth={cutoffMonth}
+                  cutoffDay={cutoffDay}
+                  onSave={handleSaveEntry}
+                  onCancel={closeForm}
+                />
+              </div>
             </div>
           </div>
         )}
 
-        {/* Summary cards */}
-        <MetricCards
-          entries={yearEntries}
-          completed={summary.completed}
-          withScheduled={summary.withScheduled}
-          withPlanned={summary.withPlanned}
-          hiddenTiers={hiddenTiers}
-          carryoverXp={carryoverXp}
-        />
-
-        {/* Progress bar */}
-        <XPProgressBar
-          entries={yearEntries}
-          completed={summary.completed}
-          withScheduled={summary.withScheduled}
-          withPlanned={summary.withPlanned}
-          hiddenTiers={hiddenTiers}
-        />
-
-        {/* Table header row */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-[rgb(var(--text))]">
-              {activeYear} Entries
-            </h2>
-            <p className="text-xs text-[rgb(var(--muted))] mt-0.5">
-              {yearEntries.length} entries · year window: {settings.cutoffMonth}/{settings.cutoffDay}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {settings.calendarIcsUrl && !showForm && (
-              <button
-                onClick={handleCalendarSync}
-                disabled={syncing}
-                className="btn-secondary flex items-center gap-2"
-              >
-                <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
-                {syncing ? "Syncing…" : "Sync Calendar"}
-              </button>
-            )}
-            {!showForm && (
-              <button
-                onClick={() => { setShowForm(true); setEditEntry(null); setShowSettings(false); }}
-                className="btn-primary flex items-center gap-2"
-              >
-                <Plus className="w-4 h-4" />
-                Add Entry
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Calendar sync modal */}
+        {/* Calendar sync preview */}
         {syncPreview !== null && (
           <CalendarSyncModal
             flights={syncPreview}
@@ -452,34 +392,86 @@ export function Dashboard() {
           />
         )}
 
-        {/* Edit modal */}
-        {showForm && editEntry && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => { setShowForm(false); setEditEntry(null); }}>
-            <div onClick={e => e.stopPropagation()} className="w-full max-w-lg">
-              <EntryForm
-                entry={editEntry}
-                onSave={handleSaveEntry}
-                onCancel={() => { setShowForm(false); setEditEntry(null); }}
+        <div className="grid gap-6 lg:grid-cols-12 items-start">
+          <div className="lg:col-span-7 flex flex-col gap-4">
+            <StatusHero
+              entries={yearEntries}
+              completed={summary.completed}
+              withScheduled={summary.withScheduled}
+              withPlanned={summary.withPlanned}
+              hiddenTiers={hiddenTiers}
+              carryoverXp={carryoverXp}
+              window={yearWindow}
+            />
+
+            <button type="button" onClick={openAddForm} className="btn-primary w-full">
+              <Plus className="w-5 h-5" />
+              Add entry
+            </button>
+
+            {/* Splitpal card XP notices */}
+            {(settings.splitpalConnected || syncedEntries.length > 0) && (
+              <SplitpalNotices
+                lastSyncAt={settings.splitpalConnected ? settings.splitpalLastSyncAt ?? null : null}
+                lastSyncStatus={settings.splitpalConnected ? settings.splitpalLastSyncStatus ?? null : null}
+                syncing={splitpalSyncing}
+                onRetry={() => runSplitpalSync()}
+                duplicates={settings.splitpalCardMigration != null ? migrationCandidates : []}
+                onReviewDuplicates={() => { setMigrationSnoozed(false); setShowMigration(true); }}
+                atRisk={atRiskEntries}
+                nextYear={{
+                  year: activeYear + 1,
+                  xp: nextYearCardXp,
+                  onShow: AVAILABLE_YEARS.includes(activeYear + 1) ? () => handleYearChange(activeYear + 1) : null,
+                }}
+                cutoffMismatch={cutoffMismatch ? {
+                  splitpal: cutoffMismatch,
+                  mine: { month: cutoffMonth, day: cutoffDay },
+                  onApply: () => handleSaveSettings(cutoffMismatch.month, cutoffMismatch.day, hiddenTiers, settings.calendarIcsUrl ?? null),
+                } : null}
               />
-            </div>
+            )}
           </div>
-        )}
 
-        {/* Entries table */}
-        <EntriesTable
-          entries={yearEntries}
-          onEdit={handleEdit}
-          onDelete={handleDelete}
-          onStatusChange={handleStatusChange}
-          onFieldChange={handleFieldChange}
-          onMarkPosted={setPostingEntry}
-          onRevert={handleRevert}
-        />
+          <div className="lg:col-span-5 flex flex-col gap-4">
+            <StatCards completed={summary.completed} withScheduled={summary.withScheduled} withPlanned={summary.withPlanned} />
+            <NextTierCard completed={summary.completed} hiddenTiers={hiddenTiers} />
+            <TierList
+              entries={yearEntries}
+              completed={summary.completed}
+              withPlanned={summary.withPlanned}
+              carryoverXp={carryoverXp}
+              hiddenTiers={hiddenTiers}
+            />
+          </div>
+        </div>
 
-        {/* SAF summary */}
-        {yearEntries.some((e) => e.hasSaf) && (
-          <SafSummary entries={yearEntries} />
-        )}
+        <section aria-labelledby="entries-title" className="flex flex-col gap-3">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h2 id="entries-title" className="section-title">Entries</h2>
+              <p className="hint">{yearEntries.length} in {activeYear}</p>
+            </div>
+            {settings.calendarIcsUrl && (
+              <button type="button" onClick={handleCalendarSync} disabled={syncing} className="btn-secondary btn-sm">
+                <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
+                {syncing ? "Syncing…" : "Sync calendar"}
+              </button>
+            )}
+          </div>
+
+          <EntriesTable
+            entries={yearEntries}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+            onStatusChange={handleStatusChange}
+            onFieldChange={handleFieldChange}
+            onMarkPosted={setPostingEntry}
+            onRevert={handleRevert}
+          />
+        </section>
+
+        {yearEntries.some((e) => e.hasSaf) && <SafSummary entries={yearEntries} />}
       </main>
     </div>
   );
@@ -529,80 +521,70 @@ function CalendarSyncModal({
   const selected = rows.filter((r) => r.selected);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-      <div className="bg-[rgb(var(--surface))] rounded-2xl shadow-2xl w-full max-w-xl max-h-[80vh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[rgb(var(--border))]">
-          <div>
-            <p className="font-semibold text-[rgb(var(--text))]">Flighty Calendar Sync</p>
-            <p className="text-xs text-[rgb(var(--muted))]">
-              {flights.length} flight{flights.length !== 1 ? "s" : ""} found · {selected.length} selected
-            </p>
+    <div className="sheet-backdrop">
+      <div className="sheet-wrap">
+        <div role="dialog" aria-modal="true" aria-labelledby="cal-sync-title" className="sheet sm:max-w-xl max-h-[92dvh] flex flex-col">
+          <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-4 border-b border-line">
+            <div>
+              <h2 id="cal-sync-title" className="font-black text-2xl leading-tight">Calendar sync</h2>
+              <p className="hint mt-1">
+                Flighty · {flights.length} flight{flights.length !== 1 ? "s" : ""} found · {selected.length} selected
+              </p>
+            </div>
+            <button type="button" onClick={onClose} className="icon-btn" aria-label="Close">
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
-            <X className="w-4 h-4 text-[rgb(var(--muted))]" />
-          </button>
-        </div>
 
-        {/* Flight list */}
-        <div className="overflow-y-auto flex-1 divide-y divide-[rgb(var(--border))]">
-          {rows.length === 0 && (
-            <p className="px-5 py-8 text-center text-sm text-[rgb(var(--muted))]">No flights found in the next 12 months.</p>
-          )}
-          {rows.map((row, i) => (
-            <label key={`${row.date}-${row.destination}-${i}`} className="flex items-center gap-3 px-5 py-3 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-              {/* Toggle */}
-              <input
-                type="checkbox"
-                checked={row.selected}
-                onChange={() => toggle(i)}
-                className="w-4 h-4 rounded accent-af-sky flex-shrink-0"
-              />
-
-              {/* Flight info */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-xs font-mono text-[rgb(var(--muted))]">{row.date}</span>
-                  <span className="font-medium text-sm text-[rgb(var(--text))]">{row.origin} → {row.destination}</span>
-                  <span className="text-xs text-[rgb(var(--muted))]">{row.airline} {row.flightNum}</span>
-                  {row.exists && (
-                    <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400">
-                      already tracked
-                    </span>
-                  )}
+          <div className="overflow-y-auto flex-1 divide-y divide-line px-5">
+            {rows.length === 0 && (
+              <p className="py-10 text-center text-muted">No flights found in the next 12 months.</p>
+            )}
+            {rows.map((row, i) => (
+              <label key={`${row.date}-${row.destination}-${i}`} className="flex items-center gap-3 py-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={row.selected}
+                  onChange={() => toggle(i)}
+                  className="w-5 h-5 rounded accent-[rgb(var(--primary))] flex-shrink-0"
+                />
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold leading-snug">{row.origin} → {row.destination}</p>
+                  <p className="text-sm text-muted flex flex-wrap items-center gap-x-2">
+                    <span className="tabular-nums">{row.date}</span>
+                    <span>{row.airline} {row.flightNum}</span>
+                    {row.exists && <span className="badge badge-plan">Already tracked</span>}
+                  </p>
                 </div>
-              </div>
+                <select
+                  value={row.cabinClass}
+                  aria-label="Cabin class"
+                  onChange={(e) => { e.stopPropagation(); setCabin(i, e.target.value); }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="input h-10 w-auto px-3 text-sm flex-shrink-0"
+                >
+                  {CABIN_CLASSES.map((c) => (
+                    <option key={c} value={c}>{c.charAt(0).toUpperCase() + c.slice(1)}</option>
+                  ))}
+                </select>
+                <span className="text-sm font-semibold tabular-nums w-14 text-right flex-shrink-0">
+                  {row.suggestedXp != null ? `+${row.suggestedXp}` : "—"}
+                </span>
+              </label>
+            ))}
+          </div>
 
-              {/* Cabin class */}
-              <select
-                value={row.cabinClass}
-                onChange={(e) => { e.stopPropagation(); setCabin(i, e.target.value); }}
-                onClick={(e) => e.stopPropagation()}
-                className="text-xs border border-[rgb(var(--border))] rounded-md px-2 py-1 bg-[rgb(var(--surface))] text-[rgb(var(--text))] flex-shrink-0"
-              >
-                {CABIN_CLASSES.map((c) => (
-                  <option key={c} value={c}>{c.charAt(0).toUpperCase() + c.slice(1)}</option>
-                ))}
-              </select>
-
-              {/* XP */}
-              <span className="text-xs font-mono text-af-sky w-14 text-right flex-shrink-0">
-                {row.suggestedXp != null ? `+${row.suggestedXp} XP` : "—"}
-              </span>
-            </label>
-          ))}
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-[rgb(var(--border))]">
-          <button onClick={onClose} className="btn-secondary text-sm">Cancel</button>
-          <button
-            onClick={() => onImport(selected)}
-            disabled={importing || selected.length === 0}
-            className="btn-primary text-sm disabled:opacity-50"
-          >
-            {importing ? "Importing…" : `Import ${selected.length} flight${selected.length !== 1 ? "s" : ""}`}
-          </button>
+          <div className="flex items-center gap-3 px-5 py-4 border-t border-line">
+            <button type="button" onClick={onClose} className="btn-soft flex-1">Cancel</button>
+            <button
+              type="button"
+              onClick={() => onImport(selected)}
+              disabled={importing || selected.length === 0}
+              className="btn-primary flex-1"
+            >
+              {importing ? "Importing…" : `Import ${selected.length} flight${selected.length !== 1 ? "s" : ""}`}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -615,28 +597,18 @@ function SafSummary({ entries }: { entries: XpEntry[] }) {
   const totalSafCost = safEntries.reduce((s, e) => s + parseFloat(e.safCostEur ?? "0"), 0);
 
   return (
-    <div className="card p-4 border-l-4 border-l-emerald-500">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="text-lg">🌿</span>
-          <div>
-            <p className="text-sm font-semibold text-[rgb(var(--text))]">SAF Contributions</p>
-            <p className="text-xs text-[rgb(var(--muted))]">{safEntries.length} flights with SAF</p>
-          </div>
-        </div>
-        <div className="flex gap-8 text-right">
-          <div>
-            <p className="text-xs text-[rgb(var(--muted))]">Bonus XP</p>
-            <p className="font-bold text-emerald-600 dark:text-emerald-400">+{totalSafXp}</p>
-          </div>
-          {totalSafCost > 0 && (
-            <div>
-              <p className="text-xs text-[rgb(var(--muted))]">Total Cost</p>
-              <p className="font-bold text-[rgb(var(--text))]">€{totalSafCost.toFixed(2)}</p>
-            </div>
-          )}
-        </div>
+    <section aria-label="SAF this year" className="card p-5 flex items-center gap-4">
+      <span className="w-11 h-11 rounded-full bg-raised flex items-center justify-center flex-shrink-0" aria-hidden="true">
+        <Leaf className="w-5 h-5 text-ok" />
+      </span>
+      <div className="flex-1 min-w-0">
+        <p className="font-semibold">SAF this year</p>
+        <p className="text-sm text-muted">
+          {safEntries.length} flight{safEntries.length !== 1 ? "s" : ""} with SAF
+          {totalSafCost > 0 ? ` · €${totalSafCost.toFixed(2)} spent` : ""}
+        </p>
       </div>
-    </div>
+      <span className="font-black text-2xl tabular-nums text-ok-fg">+{totalSafXp} XP</span>
+    </section>
   );
 }

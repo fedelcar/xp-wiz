@@ -1,6 +1,14 @@
 export function XpLogo({ size = 32 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      xmlns="http://www.w3.org/2000/svg"
+      role="img"
+      aria-label="XP Wiz logo"
+      className="flex-shrink-0"
+    >
       <circle cx="16" cy="16" r="16" fill="#001E62" />
       <circle cx="16" cy="16" r="12.5" fill="none" stroke="#E2001A" strokeWidth="2" />
       <path
