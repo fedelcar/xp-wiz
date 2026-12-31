@@ -21,7 +21,7 @@ export function Header({ activeYear, availableYears, onYearChange, onOpenSetting
   const { theme, toggle } = useTheme();
 
   return (
-    <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6 flex flex-wrap items-center gap-x-3 gap-y-4">
+    <header className="w-full max-w-6xl mx-auto px-4 sm:px-6 screen-top flex flex-wrap items-center gap-x-3 gap-y-4">
       {/* Brand */}
       <div className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-none">
         <XpLogo size={36} />

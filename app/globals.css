@@ -180,6 +180,18 @@
     @apply bg-raised text-ink shadow-sm;
   }
 
+  /* Top padding for anything that starts at the top edge of the screen: the
+     header and the full-screen add/edit form. --top-room is 0 except in the
+     installed iPhone app (see below and the README). */
+  .screen-top {
+    padding-top: calc(max(1rem, env(safe-area-inset-top)) + var(--top-room, 0rem));
+  }
+  @screen sm {
+    .screen-top {
+      padding-top: calc(max(1.5rem, env(safe-area-inset-top)) + var(--top-room, 0rem));
+    }
+  }
+
   /* Dialog shell: full-screen sheet on phones, centred card from sm up */
   .sheet-backdrop {
     @apply fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-sm;
@@ -189,5 +201,16 @@
   }
   .sheet {
     @apply w-full bg-page text-ink rounded-t-3xl sm:rounded-3xl shadow-2xl;
+  }
+}
+
+/* Installed iPhone app (Home Screen, iOS 26+): iOS blurs about the top 36px
+   under the clock, so headers start below it. 16px padding + 20px = 36px.
+   Browsers, and desktop, ignore this. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root {
+      --top-room: 1.25rem;
+    }
   }
 }

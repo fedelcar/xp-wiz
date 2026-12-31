@@ -113,7 +113,7 @@ export function EntryForm({ entry, defaultYear, cutoffMonth = 1, cutoffDay = 1, 
   const retXp = isFlight && form.isReturn ? suggestXp(form.destination, returnClass, false) : null;
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-6 p-5 sm:p-6 pb-8">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-6 screen-top px-5 pb-8 sm:p-6">
       <div className="flex items-center justify-between">
         <button type="button" onClick={onCancel} className="icon-btn" aria-label="Close">
           <X className="w-5 h-5" />
